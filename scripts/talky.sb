@@ -1,0 +1,34 @@
+;; macOS sandbox profile for talky. Used by scripts/talky-sandboxed; see the README.
+;; Rules later in the file win over earlier ones.
+(version 1)
+
+;; Start permissive so the GPU (Metal), CoreAudio and other system services keep working,
+;; then take away what a compromised Python package could abuse.
+(allow default)
+
+;; ---- Network: nothing except Ollama on this machine ----
+(deny network*)
+(allow network-outbound (remote ip "localhost:11434"))
+(allow network-outbound (literal "/private/var/run/syslog"))  ; logging socket
+
+;; ---- Reading: nothing in your home folder except what talky needs ----
+(deny file-read-data (subpath (param "HOME")))
+(allow file-read-data
+  (subpath (param "PROJECT"))                                          ; code, stories, settings
+  (subpath (string-append (param "HOME") "/.local/share/uv/python"))   ; the Python interpreter
+  (subpath (string-append (param "HOME") "/.cache/huggingface")))      ; Whisper and Kokoro weights
+;; Personal material in the project that talky never uses.
+(deny file-read-data
+  (subpath (string-append (param "PROJECT") "/transcriptions"))
+  (subpath (string-append (param "PROJECT") "/.git"))
+  (regex #"\.pdf$"))
+
+;; ---- Writing: only session output and temp files ----
+(deny file-write*)
+(allow file-write*
+  (subpath (string-append (param "PROJECT") "/sessions"))
+  (subpath (param "TMPROOT"))       ; per-user temp and cache folders (Metal shader cache, editor temp files)
+  (regex #"^/private/tmp/__KMP_REGISTERED_LIB_[0-9_]+$")  ; OpenMP (used by torch) registration file
+  (literal "/dev/null")
+  (literal "/dev/dtracehelper")
+  (regex #"^/dev/tty"))

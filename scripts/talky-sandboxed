@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Run talky inside the macOS sandbox defined in talky.sb:
+#   - no network except Ollama on localhost:11434 (so nothing can be sent out)
+#   - no reading your home folder outside this project and the model caches
+#   - no writing anywhere except sessions/ and temp folders
+# Usage: scripts/talky-sandboxed practice --speak     (same arguments as `talky`)
+# Run `uv sync` (outside the sandbox) first; the sandbox blocks downloads by design.
+set -euo pipefail
+
+PROJECT="$(cd "$(dirname "$0")/.." && pwd -P)"
+HOME_REAL="$(cd ~ && pwd -P)"
+TMP_REAL="$(cd "${TMPDIR:-/tmp}" && pwd -P)"
+TMPROOT="$(dirname "$TMP_REAL")"   # /private/var/folders/xx/yyyy: holds T/ (temp) and C/ (caches)
+
+if [[ ! -x "$PROJECT/.venv/bin/talky" ]]; then
+  echo "No environment yet. Run 'uv sync' in $PROJECT first." >&2
+  exit 1
+fi
+mkdir -p "$PROJECT/sessions"
+
+# Models are already downloaded; make every library use the local copies only.
+export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_DATASETS_OFFLINE=1
+export HF_HUB_DISABLE_TELEMETRY=1 DO_NOT_TRACK=1
+export PYTHONDONTWRITEBYTECODE=1  # the source tree is read-only in the sandbox
+
+cd "$PROJECT"
+exec sandbox-exec -f "$PROJECT/scripts/talky.sb" \
+  -D HOME="$HOME_REAL" -D PROJECT="$PROJECT" -D TMPROOT="$TMPROOT" \
+  "$PROJECT/.venv/bin/talky" "$@"

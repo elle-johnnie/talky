@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Personal material: never commit
+star-stories/
+transcriptions/
+*.pdf
+prep/
+architecture.svg
+.DS_Store
+
+# App data (recordings, transcripts, feedback)
+sessions/
+talky.toml
