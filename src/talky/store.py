@@ -7,7 +7,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from .coach import Feedback, Question
+from .coach import CueCard, Feedback, Question
 from .stt import Transcript
 
 
@@ -25,6 +25,12 @@ class QuestionLog:
 
     def wav_path(self, attempt: int) -> Path:
         return self.dir / f"attempt-{attempt}.wav"
+
+    def save_card(self, card: "CueCard", story: str) -> Path:
+        (self.dir / "cue-card.json").write_text(json.dumps({"story": story, **card.model_dump()}, indent=2))
+        path = self.dir / "cue-card.md"
+        path.write_text(f"# {self.q.question}\n\nStory: {story}\n\n{card.render()}\n")
+        return path
 
     def save(self, attempt: int, t: Transcript, f: Feedback) -> Path:
         data = {"transcript": t.to_dict(), "feedback": f.model_dump()}

@@ -58,6 +58,37 @@ class Feedback(BaseModel):
     follow_up_question: str = Field(description="A probing follow-up a real interviewer would ask.")
 
 
+class StoryFit(BaseModel):
+    fits: Literal["strong", "okay", "weak"]
+    verdict: str = Field(description="At most 2 short sentences: why it does or doesn't answer the question.")
+    angle: str = Field(description="One sentence: which part of the story to lead with for THIS question.")
+    better_story: str = Field(description="Key of a clearly better story from the list, or empty string.")
+
+
+class TalkingPoint(BaseModel):
+    cue: str = Field(description="2-5 word memory cue, in the candidate's words. Glanceable.")
+    say: str = Field(description="One short spoken sentence, at most 20 words, first person, contractions OK.")
+
+
+class CueCard(BaseModel):
+    opening_line: str = Field(description="One sentence, at most 20 words, that answers the question directly.")
+    points: list[TalkingPoint] = Field(min_length=3, max_length=5,
+                                       description="3-5 points in STAR order (situation, task, actions, result).")
+    closing_line: str = Field(description="One sentence: the result and/or what you learned.")
+    changes: list[str] = Field(description="Short notes on what you changed from the candidate's draft and why.")
+    gaps: list[str] = Field(description="Questions for the candidate about missing facts (e.g. the measured "
+                                        "result). Empty if nothing important is missing.")
+
+    def render(self) -> str:
+        lines = [f"Open: {self.opening_line}", ""]
+        lines += [f"{i}. {p.cue} — {p.say}" for i, p in enumerate(self.points, 1)]
+        lines += ["", f"Close: {self.closing_line}"]
+        return "\n".join(lines)
+
+    def cues_only(self) -> str:
+        return "  ·  ".join(p.cue for p in self.points)
+
+
 # ---------- prompts ----------
 
 QUESTION_SYSTEM = """You are a senior software engineer who interviews SDE candidates at large tech companies.
@@ -82,6 +113,37 @@ Rules:
 - The tightened answer must be noticeably shorter or clearer than the original, never padded.
 - Scores: 3 = acceptable in a real interview, 4 = strong, 5 = exceptional. Be calibrated, not generous.
 - Pace guide: 130-160 wpm is comfortable; over 180 is rushed, under 110 drags."""
+
+
+PREP_SYSTEM = """You are an interview coach helping a software engineer PREPARE an answer before saying it out loud.
+The goal is a story that is complete, well structured, sounds natural when spoken, and is easy to recall
+under pressure.
+
+Rules:
+- The candidate's draft is the source. Keep their words, their choice of details, and their order unless
+  the order breaks STAR. Improve it; don't replace it with their notes.
+- Their notes are only for checking facts and filling a gap they left (like the exact result). Don't pull
+  in extra details they didn't choose; fewer details make a story easier to remember.
+- 3 to 5 points, never more. Merge rather than add. Each "say" line is at most 20 words.
+- Cues are tiny memory hooks (2-5 words) a person can glance at, not sentences.
+- The "say" lines are how a relaxed, confident engineer would actually talk: short, plain, first person ("I"),
+  contractions are fine, no buzzword stacking, no corporate filler.
+- STAR order: one point of situation/context, at most one of task, 1-3 of action (the core), one of result.
+- The opening line answers the question in one breath, before any backstory.
+- Never invent facts, numbers, names or outcomes, and never derive new numbers (no turning "2 weeks
+  instead of 3-4" into a percentage). Use only what the candidate wrote or what is in their notes. If
+  something important is missing (usually the result), write [?] in its place and ask about it in gaps.
+- gaps are only for facts that would clearly strengthen the answer. Don't ask about nice-to-haves.
+
+Example of the style (a different story):
+Draft: "db slow at peak" / "added read replicas + cache" / "p95 2s to 300ms"
+Card:
+  Open: I fixed our evening checkout slowdowns by taking read traffic off the main database.
+  1. Peak-hour slowdowns: Every evening checkout crawled, about two seconds at p95.
+  2. Reads were the problem: I found most load was reads hitting the primary.
+  3. Replicas plus cache: I added read replicas and cached the hot product lookups.
+  4. 2s to 300ms: p95 dropped from two seconds to about 300 milliseconds.
+  Close: It taught me to profile first; the fix was simpler than the rewrite we'd planned."""
 
 
 def _story_index(stories: list[Story]) -> str:
@@ -150,7 +212,8 @@ Prefer a question one of the stories would answer well, and set suggested_story 
         q.target_seconds = max(45, min(180, q.target_seconds))
         return q
 
-    def feedback(self, q: Question, t: Transcript, previous: list[tuple[Transcript, Feedback]]) -> Feedback:
+    def feedback(self, q: Question, t: Transcript, previous: list[tuple[Transcript, Feedback]],
+                 card: CueCard | None = None, card_view: str = "the full card") -> Feedback:
         notes = ""
         told = self.story_told(t.text)
         if told:
@@ -167,6 +230,14 @@ This is attempt {len(previous) + 1}. Previous attempt's transcript:
 Your previous advice was: {last_f.practice_next}
 Previous scores: {last_f.scores.model_dump()}
 Say explicitly in the summary what improved and what didn't."""
+        prepared = ""
+        if card:
+            prepared = f"""
+The candidate is in beginner mode. They prepared this cue card; while answering they could see {card_view}:
+{card.render()}
+Check which points they covered, in what order, and whether it sounded natural rather than read out.
+Name any missed points in "missing". Keep it encouraging: lead with what worked, and keep issues to the
+2-3 that matter most. The tightened answer should follow the card's structure."""
 
         user = f"""Question ({q.category}): {q.question}
 What the interviewer is probing: {q.why_asked}
@@ -180,12 +251,58 @@ All of the candidate's stories (they may have chosen a different one, which is f
 
 {notes}
 {history}
+{prepared}
 
 Transcript of the candidate's spoken answer:
 \"\"\"{t.text}\"\"\""""
         f = self._chat(FEEDBACK_SYSTEM, user, Feedback)
         assert isinstance(f, Feedback)
         return f
+
+    def assess_story(self, q: Question, choice: str, notes: str) -> StoryFit:
+        user = f"""Interview question ({q.category}): {q.question}
+What the interviewer is probing: {q.why_asked}
+
+The candidate plans to answer with this story: {choice}
+{f"Their notes on it:{chr(10)}{notes}" if notes else "(No notes on file; that's all they wrote.)"}
+
+All of their prepared stories:
+{_story_index(self.stories)}
+
+Does this story answer the question well? Be honest but practical: "okay" means usable with the right angle.
+Only name a better_story if it is clearly a better fit."""
+        fit = self._chat(PREP_SYSTEM, user, StoryFit)
+        assert isinstance(fit, StoryFit)
+        better = self.story(fit.better_story)
+        fit.better_story = better.key if better else ""
+        return fit
+
+    def refine_points(self, q: Question, choice: str, notes: str, draft: list[str],
+                      previous: CueCard | None = None, comment: str = "") -> CueCard:
+        user = f"""Interview question ({q.category}): {q.question}
+What the interviewer is probing: {q.why_asked}
+A strong answer covers: {"; ".join(q.good_answer_hits) or "(not specified)"}
+Target spoken length: about {q.target_seconds} seconds.
+
+Story: {choice}
+{f"Candidate's notes on this story (facts you may use):{chr(10)}{notes}" if notes else ""}
+
+The candidate's own draft bullet points:
+{chr(10).join("- " + b for b in draft)}
+"""
+        if previous:
+            user += f"""
+Your previous cue card:
+{previous.render()}
+
+THE CANDIDATE REPLIED: "{comment}"
+Apply this first: if they asked for a change, make it; if they gave you a missing fact, put it on the card
+(replacing the matching [?]) and drop that gap. List each change you made in "changes"."""
+        else:
+            user += "\nTurn this draft into a cue card."
+        card = self._chat(PREP_SYSTEM, user, CueCard)
+        assert isinstance(card, CueCard)
+        return card
 
     def follow_up(self, parent: Question, follow_up_text: str) -> Question:
         return Question(

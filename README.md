@@ -43,6 +43,7 @@ uv run talky practice
 | Option | What it does |
 | --- | --- |
 | `-c behavioral` | Category: `behavioral`, `technical`, `system-design`, `motivation`, `resume`. Mixed by default. |
+| `-b`, `--beginner` | Build the answer before recording it (see below). |
 | `-t`, `--timed` | Video-screen mode: 60 s prep countdown, then a 3 min hard cap. |
 | `--context FILE` | Tailor questions to a job post or prep notes. Repeatable. |
 | `-q "..."` | Practice one exact question. |
@@ -59,6 +60,28 @@ uv run talky history
 ```bash
 uv run talky transcribe some-recording.wav
 ```
+
+## Beginner mode
+
+```bash
+uv run talky practice --beginner -c behavioral
+```
+
+For getting a story into shape before you say it out loud. After the question:
+
+1. **Pick your story.** Choose one of your stories by number (the coach's suggestion is starred) or
+   describe a different one. The coach says how well it fits the question, what to lead with, and
+   offers a better story if there clearly is one.
+2. **Jot your key points.** From memory, 3–5 rough bullets: the context, what you did, the result.
+   Type `?` to peek at your notes if you're stuck.
+3. **Shape it into a cue card.** The coach turns your bullets into a card: a one-sentence opening that
+   answers the question, 3–5 short cues each with a natural spoken line, and a closing line. It keeps your
+   words and the details you chose, won't invent facts, and asks you about anything important that's
+   missing. Reply to answer its questions or request changes, edit the card yourself, or redo your bullets.
+
+Then you record with the card on screen, and the feedback checks which points you covered and whether it
+sounded natural rather than read out. Each retry can show less: the full card, only the cues, or nothing,
+so you build up to telling the story from memory. The card is saved as `cue-card.md` in the session folder.
 
 ## Spoken questions
 
@@ -138,7 +161,8 @@ Timings on an M5 Pro: transcription ~5–10 s for a 2-minute answer, a question 
 | `src/talky/cli.py` | Commands and the practice loop |
 | `src/talky/audio.py` | Mic recording (Enter to stop, time cap), countdown, playback |
 | `src/talky/stt.py` | mlx-whisper transcription, filler / pace / pause metrics |
-| `src/talky/coach.py` | Prompts and JSON schemas for questions and feedback (Ollama structured output) |
+| `src/talky/coach.py` | Prompts and JSON schemas for questions, story fit, cue cards and feedback (Ollama structured output) |
+| `src/talky/beginner.py` | Beginner mode: story pick, bullet drafting, cue card refinement |
 | `src/talky/tts.py` | Kokoro / `say` speech and the pronunciation pass |
 | `src/talky/material.py` | Loads stories and context files, extracts vocabulary |
 | `src/talky/store.py` | Saves sessions, history |

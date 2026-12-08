@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
+import click
 import typer
 from rich.console import Console
 from rich.markdown import Markdown
@@ -12,8 +13,8 @@ from rich.panel import Panel
 from rich.prompt import Prompt
 from rich.table import Table
 
-from . import audio, store
-from .coach import CATEGORIES, Coach, Feedback, Question
+from . import audio, beginner, store
+from .coach import CATEGORIES, Coach, CueCard, Feedback, Question
 from .config import Config
 from .material import load_context, load_stories, vocabulary
 from .stt import Transcript, metrics_for, transcribe
@@ -77,7 +78,9 @@ def _show_feedback(t: Transcript, f: Feedback, prev: Feedback | None) -> None:
 
 
 def _capture(cfg: Config, log: store.QuestionLog, attempt: int, vocab: list[str],
-             timed: bool) -> Transcript | None:
+             timed: bool, card: CueCard | None = None, view: str = "full") -> Transcript | None:
+    if card:
+        beginner.show_card(card, view)
     if timed:
         audio.countdown(cfg.prep_seconds, "Prep time:")
     else:
@@ -97,9 +100,9 @@ def _capture(cfg: Config, log: store.QuestionLog, attempt: int, vocab: list[str]
     choice = Prompt.ask("  [Enter] get feedback · [e] fix transcript · [r] re-record",
                         choices=["", "e", "r"], default="", show_choices=False, show_default=False)
     if choice == "r":
-        return _capture(cfg, log, attempt, vocab, timed=False)
+        return _capture(cfg, log, attempt, vocab, timed=False, card=card, view=view)
     if choice == "e":
-        edited = typer.edit(t.text)
+        edited = click.edit(t.text)
         if edited and edited.strip() != t.text:
             # keep timing metrics from the audio, recompute word-based ones
             t = metrics_for(edited.strip(), t.duration_s)
@@ -116,6 +119,9 @@ def practice(
     speak: Optional[bool] = typer.Option(None, "--speak/--no-speak", help="Read questions aloud."),
     question: Optional[str] = typer.Option(None, "--question", "-q", help="Practice this exact question."),
     context: list[Path] = typer.Option([], "--context", help="Extra context file (job post, notes). Repeatable."),
+    beginner_mode: bool = typer.Option(False, "--beginner", "-b",
+                                       help="Build the answer first: pick a story, draft bullets, refine "
+                                            "them into a cue card, then record."),
 ) -> None:
     """Get asked a question, answer out loud, get coached, retry."""
     if category and category not in CATEGORIES:
@@ -128,6 +134,7 @@ def practice(
                   f"{len(coach.stories)} stories loaded · Ctrl-C to quit[/]")
 
     pending: Question | None = None
+    is_follow_up = False
     if question:
         pending = Question(question=question, category=category or "behavioral",  # type: ignore[arg-type]
                            why_asked="User-supplied question.", good_answer_hits=[],
@@ -141,30 +148,50 @@ def practice(
             log = store.QuestionLog(root, q)
             _show_question(q, speaker)
 
+            # Beginner mode preps a cue card first (not for follow-ups, which are short).
+            card = beginner.prepare(coach, q, log) if beginner_mode and not is_follow_up else None
+            view = "full"
+            is_follow_up = False
+
             attempts: list[tuple[Transcript, Feedback]] = []
             while True:
-                t = _capture(cfg, log, len(attempts) + 1, vocab, timed)
+                t = _capture(cfg, log, len(attempts) + 1, vocab, timed, card, view)
                 if t is None:
                     continue
                 with console.status("Coaching (the model thinks first; this can take a minute)…"):
-                    f = coach.feedback(q, t, attempts)
+                    f = coach.feedback(q, t, attempts, card, beginner.VIEWS[view])
                 _show_feedback(t, f, attempts[-1][1] if attempts else None)
                 path = log.save(len(attempts) + 1, t, f)
                 attempts.append((t, f))
                 console.print(f"  [dim]saved {path}[/]")
 
-                nxt = Prompt.ask(
-                    "\n  [r] retry · [p] play my recording · [f] answer the follow-up · [n] next question · [q] quit",
-                    choices=["r", "p", "f", "n", "q"], default="r")
-                while nxt == "p":
-                    audio.play(log.wav_path(len(attempts)))
-                    nxt = Prompt.ask("  [r] retry · [f] follow-up · [n] next · [q] quit",
-                                     choices=["r", "f", "n", "q"], default="r")
-                if nxt == "r":
+                if card:
+                    menu = ("\n  Retry with: [r] full card · [c] cues only · [h] no notes"
+                            "\n  Or: [k] edit card · [p] play my recording · [f] follow-up · [n] next · [q] quit")
+                    choices = ["r", "c", "h", "k", "p", "f", "n", "q"]
+                    default = {"full": "c", "cues": "h", "none": "h"}[view]  # nudge towards recall
+                else:
+                    menu = ("\n  [r] retry · [p] play my recording · [f] answer the follow-up · "
+                            "[n] next question · [q] quit")
+                    choices, default = ["r", "p", "f", "n", "q"], "r"
+                nxt = Prompt.ask(menu, choices=choices, default=default)
+                while nxt in ("p", "k"):
+                    if nxt == "p":
+                        audio.play(log.wav_path(len(attempts)))
+                    else:
+                        assert card is not None
+                        edited = click.edit(card.render())
+                        card = beginner.parse_card(edited or "") or card
+                        log.save_card(card, "(edited)")
+                    nxt = Prompt.ask(menu, choices=choices, default=default)
+                if nxt in ("r", "c", "h"):
+                    if card:
+                        view = {"r": "full", "c": "cues", "h": "none"}[nxt]
                     _show_question(q, None)
                     continue
                 if nxt == "f":
                     pending = coach.follow_up(q, f.follow_up_question)
+                    is_follow_up = True
                 if nxt == "q":
                     raise KeyboardInterrupt
                 break
