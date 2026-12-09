@@ -10,8 +10,6 @@ from __future__ import annotations
 
 import re
 
-import click
-import typer
 from rich.console import Console
 from rich.panel import Panel
 from rich.markup import escape as esc
@@ -20,9 +18,11 @@ from .coach import Coach, CueCard, Question, TalkingPoint
 from .material import Story
 from .guidance import GuidanceContext, seek_guidance
 from .store import QuestionLog
-from .ui import choose, pick
+from .ui import choose, edit_text, pick
 
 console = Console()
+
+CARD_FORMAT = "Format: 'Open: …', '1. cue — what to say', 'Close: …'"
 
 # How much of the card is visible while recording, from most help to least.
 VIEWS = {
@@ -191,7 +191,7 @@ def _refine(coach: Coach, q: Question, label: str, notes: str, draft: list[str],
                 with console.status("Revising…"):
                     card = coach.refine_points(q, label, notes, draft, previous=card, comment=reply)
         if choice == "e":
-            edited = click.edit(card.render() + "\n\n# Format: 'Open: …', '1. cue — what to say', 'Close: …'\n")
+            edited = edit_text(card.render(), "Edit your card", hint=CARD_FORMAT)
             if edited is None:  # closed without saving changes
                 continue
             parsed = parse_card(re.sub(r"(?m)^#.*$", "", edited))

@@ -172,9 +172,27 @@ What it doesn't cover:
   so package install steps run unsandboxed. `uv.lock` pins exact versions and hashes.
 - **Ollama** runs as its own Homebrew service, outside the sandbox. Code inside can still send
   requests to its local API, and Ollama itself can reach the internet (for example to pull a model).
-- **Your editor**, when you fix a transcript with `e`, runs inside the sandbox too, so it can't read
-  your editor config from your home folder. Editing still works.
+- **Editing** (fixing a transcript or a cue card) happens in talky's built-in editor, inside
+  the terminal, so it works the same in the sandbox.
 - If you set `sessions_dir` or `context_files` to paths outside this project, add them to `talky.sb`.
+
+## Editing text
+
+Fixing a transcript or editing a cue card opens a small editor right in the terminal:
+
+| Key | Does |
+| --- | --- |
+| Ctrl-S (or Esc then Enter) | Save |
+| Ctrl-Q or Ctrl-C | Cancel, keep the original |
+| ⌥← / ⌥→ (or Ctrl-←/→) | Move a word |
+| ↑ / ↓ | Move a line |
+| Home / End, Ctrl-A / Ctrl-E | Start / end of line |
+| ⌥⌫ | Delete the word before the cursor |
+| Mouse click | Put the cursor there |
+
+A transcript is shown wrapped into short lines so ↑/↓ move a line at a time; it's saved back as one
+paragraph. In Terminal.app, if ⌥←/→ don't move by word, turn on Settings → Profiles → Keyboard →
+"Use Option as Meta key", or use Ctrl-←/→.
 
 ## Your material
 

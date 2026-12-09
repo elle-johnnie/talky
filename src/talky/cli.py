@@ -5,10 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
-import click
 import typer
 from rich.console import Console
-from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.markup import escape as esc
 from rich.prompt import Prompt
@@ -21,7 +19,7 @@ from .config import Config
 from .material import load_context, load_stories, vocabulary
 from .stt import Transcript, metrics_for, transcribe
 from .tts import Speaker
-from .ui import choose
+from .ui import choose, edit_text
 
 app = typer.Typer(add_completion=False, no_args_is_help=False, help=__doc__)
 console = Console()
@@ -118,7 +116,7 @@ def _capture(cfg: Config, log: store.QuestionLog, attempt: int, vocab: list[str]
     if choice == "r":
         return _capture(cfg, log, attempt, vocab, timed=False, card=card, view=view)
     if choice == "e":
-        edited = click.edit(t.text)
+        edited = edit_text(t.text, "Fix the transcript", reflow=True)
         if edited and edited.strip() != t.text:
             # keep timing metrics from the audio, recompute word-based ones
             t = metrics_for(edited.strip(), t.duration_s)
@@ -226,7 +224,7 @@ def practice(
                         seek_guidance(coach, ctx)
                     else:
                         assert card is not None
-                        edited = click.edit(card.render())
+                        edited = edit_text(card.render(), "Edit your card", hint=beginner.CARD_FORMAT)
                         card = beginner.parse_card(edited or "") or card
                         log.save_card(card, "(edited)")
                         ctx.card = card
