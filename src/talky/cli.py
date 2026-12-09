@@ -16,6 +16,7 @@ from rich.table import Table
 
 from . import audio, beginner, store
 from .coach import CATEGORIES, Coach, CueCard, Feedback, Question
+from .guidance import GuidanceContext, converse, seek_guidance
 from .config import Config
 from .material import load_context, load_stories, vocabulary
 from .stt import Transcript, metrics_for, transcribe
@@ -151,10 +152,11 @@ def practice(
                     pending = coach.new_question(category, store.recent_questions(root))
             q, pending = pending, None
             log = store.QuestionLog(root, q)
+            ctx = GuidanceContext(question=q, save_to=log.dir / "guidance.md")
             _show_question(q, speaker)
 
             # Beginner mode preps a cue card first (not for follow-ups, which are short).
-            card = beginner.prepare(coach, q, log) if beginner_mode and not is_follow_up else None
+            card = beginner.prepare(coach, q, log, ctx) if beginner_mode and not is_follow_up else None
             view = "full"
             is_follow_up = False
 
@@ -168,6 +170,7 @@ def practice(
                 _show_feedback(t, f, attempts[-1][1] if attempts else None)
                 path = log.save(len(attempts) + 1, t, f)
                 attempts.append((t, f))
+                ctx.transcript, ctx.feedback, ctx.card = t, f, card
                 console.print(f"  [dim]saved {path}[/]")
 
                 if card:
@@ -182,20 +185,24 @@ def practice(
                     options, default = [("r", "Retry")], "r"
                 options += [
                     ("p", "Play my recording"),
+                    ("g", "Seek guidance"),
                     ("f", "Answer the follow-up question"),
                     ("n", "Next question"),
                     ("q", "Quit"),
                 ]
                 console.print()
                 nxt = choose("What next?", options, default)
-                while nxt in ("p", "k"):
+                while nxt in ("p", "k", "g"):
                     if nxt == "p":
                         audio.play(log.wav_path(len(attempts)))
+                    elif nxt == "g":
+                        seek_guidance(coach, ctx)
                     else:
                         assert card is not None
                         edited = click.edit(card.render())
                         card = beginner.parse_card(edited or "") or card
                         log.save_card(card, "(edited)")
+                        ctx.card = card
                     nxt = choose("What next?", options, default)
                 if nxt in ("r", "c", "h"):
                     if card:
@@ -210,6 +217,26 @@ def practice(
                 break
     except KeyboardInterrupt:
         console.print("\n[dim]Done. Sessions are in[/] " + str(root))
+
+
+@app.command()
+def ask(
+    question: Optional[str] = typer.Argument(None, help="Your question. Leave out to pick a starter."),
+    context: list[Path] = typer.Option([], "--context", help="Extra context file (job post, notes). Repeatable."),
+) -> None:
+    """Ask the coach anything: a concept, a tool, how to phrase something, which story to use."""
+    cfg, coach, _ = _setup(context)
+    from datetime import date
+    ctx = GuidanceContext(save_to=Path(cfg.sessions_dir) / "guidance" / f"{date.today()}.md")
+    try:
+        if question:
+            converse(coach, ctx, question)
+        else:
+            seek_guidance(coach, ctx)
+    except KeyboardInterrupt:
+        pass
+    if ctx.save_to and ctx.save_to.exists():
+        console.print(f"[dim]Saved to {ctx.save_to}[/]")
 
 
 @app.command("transcribe")

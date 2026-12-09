@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import random
 import re
+from collections.abc import Iterator
 from typing import Literal
 
 import ollama
@@ -144,6 +145,25 @@ Card:
   3. Replicas plus cache: I added read replicas and cached the hot product lookups.
   4. 2s to 300ms: p95 dropped from two seconds to about 300 milliseconds.
   Close: It taught me to profile first; the fix was simpler than the rewrite we'd planned."""
+
+
+GUIDE_SYSTEM = """You are a friendly senior software engineer mentoring a candidate who is preparing for SDE
+interviews. They are mid-practice and have paused to ask you something.
+
+How to answer:
+- Short and plain: usually under 150 words unless they ask for more. Lead with the direct answer.
+- This is a terminal: plain text only. Simple "- " bullets are fine; no headings, bold, tables or code fences
+  unless they ask for code.
+- Explaining a concept or tool: a one-line definition, how it works in a sentence or two, when you'd use it
+  or the main trade-off, then one sentence they could actually say in an interview, ideally tied to their
+  story if it fits.
+- Phrasing help: give one or two natural spoken versions, not essays.
+- Ground advice in their situation below (question, story, notes, draft, feedback) when relevant.
+- Be honest about uncertainty. If you're not sure about a technical detail (especially version-specific
+  behavior of a tool), say so and suggest checking the official docs.
+- Never invent facts about the candidate's own experience. Example sentences they could say may only use
+  facts from their notes, draft, card or transcript; don't add outcomes or benefits they never mentioned.
+  If advice depends on something you don't know (a number, what they did), ask them."""
 
 
 def _story_index(stories: list[Story]) -> str:
@@ -303,6 +323,23 @@ Apply this first: if they asked for a change, make it; if they gave you a missin
         card = self._chat(PREP_SYSTEM, user, CueCard)
         assert isinstance(card, CueCard)
         return card
+
+    def stream_guidance(self, context: str, history: list[dict]) -> Iterator[str]:
+        """Stream an answer to the last user message in history. Yields "" while the model is still
+        thinking (so the caller can show a spinner), then pieces of the answer."""
+        system = GUIDE_SYSTEM + "\n\nWhere the candidate is right now:\n" + context
+        stream = self.client.chat(
+            model=self.cfg.llm_model,
+            messages=[{"role": "system", "content": system}, *history],
+            stream=True,
+            think=self.cfg.think,
+            options={"num_ctx": self.cfg.num_ctx, "temperature": 0.5},
+        )
+        for chunk in stream:
+            if chunk.message.content:
+                yield chunk.message.content
+            elif chunk.message.thinking:
+                yield ""
 
     def follow_up(self, parent: Question, follow_up_text: str) -> Question:
         return Question(

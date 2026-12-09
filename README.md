@@ -85,6 +85,38 @@ Then you record with the card on screen, and the feedback checks which points yo
 sounded natural rather than read out. Each retry can show less: the full card, only the cues, or nothing,
 so you build up to telling the story from memory. The card is saved as `cue-card.md` in the session folder.
 
+## Seek guidance
+
+Stuck on a concept, unsure what a question is after, or can't find the words? Choose **Seek guidance**
+from any menu in practice (story fit, cue card, after feedback), or type `??` while jotting bullets. Pick a
+starter or ask your own question:
+
+- What is the interviewer really looking for here?
+- Explain a concept or tool (and how you might bring it up in this answer)
+- How should I phrase something?
+- Is my story strong enough? What's weakest?
+
+The coach knows where you are: the question, your story and notes, your bullets, your cue card, and your
+latest answer and feedback. So its advice is about your answer, not generic. Answers print as they're
+written, you can ask follow-ups, and a blank line takes you back to where you were. Each exchange is saved
+to `guidance.md` in the session folder.
+
+You can also ask outside a practice round:
+
+```bash
+uv run talky ask "explain backpressure in message queues"
+```
+
+```bash
+uv run talky ask
+```
+
+These save to `sessions/guidance/<date>.md`.
+
+Answers come from your local model, which can be confidently wrong about technical details. It's told to
+flag uncertainty and never to invent facts about your experience, but check anything you'd state as fact
+in an interview against the official docs.
+
 ## Spoken questions
 
 `--speak` reads each question aloud with [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M), a small
@@ -165,6 +197,8 @@ Timings on an M5 Pro: transcription ~5–10 s for a 2-minute answer, a question 
 | `src/talky/stt.py` | mlx-whisper transcription, filler / pace / pause metrics |
 | `src/talky/coach.py` | Prompts and JSON schemas for questions, story fit, cue cards and feedback (Ollama structured output) |
 | `src/talky/beginner.py` | Beginner mode: story pick, bullet drafting, cue card refinement |
+| `src/talky/guidance.py` | Seek guidance: context-aware side conversation with the coach |
+| `src/talky/ui.py` | Arrow-key menus |
 | `src/talky/tts.py` | Kokoro / `say` speech and the pronunciation pass |
 | `src/talky/material.py` | Loads stories and context files, extracts vocabulary |
 | `src/talky/store.py` | Saves sessions, history |

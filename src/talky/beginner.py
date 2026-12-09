@@ -18,6 +18,7 @@ from rich.markup import escape as esc
 
 from .coach import Coach, CueCard, Question, TalkingPoint
 from .material import Story
+from .guidance import GuidanceContext, seek_guidance
 from .store import QuestionLog
 from .ui import choose, pick
 
@@ -45,7 +46,7 @@ def _find_story(coach: Coach, text: str) -> Story | None:
     return next((s for s in coach.stories if lower and lower in s.title.lower()), None)
 
 
-def _pick_story(coach: Coach, q: Question) -> tuple[str, str]:
+def _pick_story(coach: Coach, q: Question, ctx: GuidanceContext) -> tuple[str, str]:
     """Returns (label, notes) for the chosen story. notes is empty for a story with no file."""
     _step(1, "Pick your story")
     other = "__other__"
@@ -72,31 +73,38 @@ def _pick_story(coach: Coach, q: Question) -> tuple[str, str]:
         if better and story is not better:
             body += f"\n\n[bold]Possibly better:[/] {esc(better.title)}"
         console.print(Panel(body, title=f"[{color}]Fit: {fit.fits}[/]", border_style=color, expand=False))
+        ctx.story, ctx.notes = label, notes
 
         if better and story is not better:
-            choice = choose("Go with this story?", [
-                ("k", "Keep my story"),
-                ("b", f"Switch to {better.title}"),
-                ("o", "Pick another story"),
-            ])
+            options = [("k", "Keep my story"), ("b", f"Switch to {better.title}"),
+                       ("o", "Pick another story"), ("g", "Seek guidance")]
+            while (choice := choose("Go with this story?", options)) == "g":
+                seek_guidance(coach, ctx)
             if choice == "b":
                 return f"{better.title}: {better.hook}" if better.hook else better.title, better.text
         elif fit.fits == "weak":
-            choice = choose("Go with this story?", [("k", "Use it anyway"), ("o", "Pick another story")])
+            options = [("k", "Use it anyway"), ("o", "Pick another story"), ("g", "Seek guidance")]
+            while (choice := choose("Go with this story?", options)) == "g":
+                seek_guidance(coach, ctx)
         else:
             choice = "k"
         if choice != "o":
             return label, notes
 
 
-def _draft_points(notes: str) -> list[str]:
+def _draft_points(coach: Coach, notes: str, ctx: GuidanceContext) -> list[str]:
     _step(2, "Your key points")
     console.print("  From memory, jot 3-5 bullets: the context, what [bold]you[/] did, and the result.\n"
                   "  Fragments are fine. Blank line when done."
-                  + ("  Type [bold]?[/] to peek at your notes." if notes else ""))
+                  + ("  Type [bold]?[/] to peek at your notes," if notes else "")
+                  + " [bold]??[/] to ask the coach.")
     points: list[str] = []
     while True:
         line = console.input("  • ").strip()
+        if line == "??":
+            ctx.draft = list(points)
+            seek_guidance(coach, ctx)
+            continue
         if line == "?" and notes:
             console.print(Panel(esc(notes), title="Your notes", border_style="dim"))
             continue
@@ -145,7 +153,8 @@ def parse_card(text: str) -> CueCard | None:
                                    changes=[], gaps=[])
 
 
-def _refine(coach: Coach, q: Question, label: str, notes: str, draft: list[str]) -> CueCard | None:
+def _refine(coach: Coach, q: Question, label: str, notes: str, draft: list[str],
+            ctx: GuidanceContext) -> CueCard | None:
     """Returns the final card, or None to start the bullets over."""
     _step(3, "Shape it into a cue card")
     with console.status("Shaping your points into a cue card…"):
@@ -166,7 +175,12 @@ def _refine(coach: Coach, q: Question, label: str, notes: str, draft: list[str])
             ("a", "Answer the questions / ask for changes" if card.gaps else "Ask for changes"),
             ("e", "Edit it myself"),
             ("s", "Redo my bullets"),
+            ("g", "Seek guidance"),
         ])
+        if choice == "g":
+            ctx.card = card
+            seek_guidance(coach, ctx)
+            continue
         if choice == "r":
             return card
         if choice == "s":
@@ -187,12 +201,14 @@ def _refine(coach: Coach, q: Question, label: str, notes: str, draft: list[str])
                 console.print("  [red]Couldn't read any points from that; kept the previous card.[/]")
 
 
-def prepare(coach: Coach, q: Question, log: QuestionLog) -> CueCard:
-    label, notes = _pick_story(coach, q)
+def prepare(coach: Coach, q: Question, log: QuestionLog, ctx: GuidanceContext) -> CueCard:
+    label, notes = _pick_story(coach, q, ctx)
     while True:
-        draft = _draft_points(notes)
-        card = _refine(coach, q, label, notes, draft)
+        draft = _draft_points(coach, notes, ctx)
+        ctx.draft = draft
+        card = _refine(coach, q, label, notes, draft, ctx)
         if card:
+            ctx.card = card
             path = log.save_card(card, label)
             console.print(f"  [dim]saved {path}[/]")
             console.print("\n  Say it like you'd tell a colleague: glance at the cues, don't read the lines.")
