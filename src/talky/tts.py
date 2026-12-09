@@ -11,7 +11,6 @@ tend to get wrong (k8s, PostgreSQL, O(n log n), 200ms...). Add your own in talky
 from __future__ import annotations
 
 import contextlib
-import io
 import logging
 import re
 import subprocess
@@ -98,9 +97,10 @@ class Speaker:
 
     def _load(self) -> None:
         try:
-            with _quiet():
+            with _quiet_imports():
                 from mlx_audio.tts import load
-
+            _silence_libraries()
+            with _quiet_imports():
                 model = load(self.cfg.tts_model)
                 # Warm up: builds the English pipeline and compiles kernels.
                 for _ in model.generate("Ready.", voice=self.cfg.tts_voice, speed=self.cfg.tts_speed):
@@ -124,31 +124,95 @@ class Speaker:
     def spoken_text(self, text: str) -> str:
         return apply_pronunciations(text, self.cfg.pronunciations, phonemes=self.engine == "kokoro")
 
+    # ---- playback ----
+    # Speech runs on a background thread, one sentence at a time, so the screen and menus stay usable
+    # and stop() can cut it off between (or in the middle of) sentences.
+
+    _thread: threading.Thread | None = None
+    _stop_flag: threading.Event | None = None
+    _proc: subprocess.Popen | None = None
+
     def speak(self, text: str) -> None:
-        spoken = self.spoken_text(text)
+        """Speak and wait until done. Ctrl-C stops it."""
+        self.speak_async(text)
+        try:
+            while self._thread and self._thread.is_alive():
+                self._thread.join(0.1)
+        finally:
+            self.stop()
+
+    def speak_async(self, text: str) -> None:
+        """Start speaking and return immediately."""
+        self.stop()
+        if not text.strip():
+            return
+        self._stop_flag = threading.Event()
+        self._thread = threading.Thread(target=self._run, args=(text, self._stop_flag), daemon=True)
+        self._thread.start()
+
+    @property
+    def speaking(self) -> bool:
+        return bool(self._thread and self._thread.is_alive())
+
+    def stop(self) -> None:
+        if not self._thread:
+            return
+        if self._stop_flag:
+            self._stop_flag.set()
+        if self._proc and self._proc.poll() is None:
+            self._proc.terminate()
+        self._thread.join(timeout=10)  # the speech thread checks the flag every ~0.1s
+        self._thread = None
+
+    def _run(self, text: str, stop: threading.Event) -> None:
+        spoken = self.spoken_text(text)  # waits for the model to finish loading
+        if stop.is_set():
+            return
         if self._model is None:
-            cmd = ["say", spoken] if not self.cfg.say_voice else ["say", "-v", self.cfg.say_voice, spoken]
-            subprocess.run(cmd, check=False)
+            cmd = ["say"] + (["-v", self.cfg.say_voice] if self.cfg.say_voice else []) + [spoken]
+            self._proc = subprocess.Popen(cmd)
+            self._proc.wait()
             return
         import numpy as np
         import sounddevice as sd
 
-        with _quiet():
-            chunks = [np.asarray(r.audio) for r in self._model.generate(
-                spoken, voice=self.cfg.tts_voice, speed=self.cfg.tts_speed)]
-        if chunks:
-            sd.play(np.concatenate(chunks), self._model.sample_rate)
-            sd.wait()
+        # One segment per sentence: the first sentence starts playing almost immediately.
+        segmented = re.sub(r"(?<=[.!?])\s+(?=[A-Z\"'(\[])", "\n", spoken.strip())
+        rate = self._model.sample_rate
+        block = rate // 10  # 0.1 s: how quickly stop() takes effect
+        with sd.OutputStream(samplerate=rate, channels=1, dtype="float32") as out:
+            for result in self._model.generate(segmented, voice=self.cfg.tts_voice,
+                                               speed=self.cfg.tts_speed, split_pattern=r"\n+"):
+                audio = np.asarray(result.audio, dtype=np.float32).reshape(-1, 1)
+                for i in range(0, len(audio), block):
+                    if stop.is_set():
+                        return
+                    out.write(audio[i:i + block])
+
+
+def _silence_libraries() -> None:
+    """Mute mlx-audio/misaki chatter without touching sys.stdout.
+
+    Speech runs on a background thread while the CLI keeps printing, so redirecting stdout (which is
+    process-wide) would swallow menus. Instead, shadow `print` in just the modules that print, and
+    raise the log level of the noisy logger.
+    """
+    import importlib
+
+    def _noop(*_args, **_kwargs):
+        return None
+
+    for name in ("mlx_audio.tts.models.kokoro.kokoro", "mlx_audio.tts.models.kokoro.pipeline", "misaki.en"):
+        try:
+            importlib.import_module(name).print = _noop  # module global shadows the builtin
+        except ImportError:
+            pass
+    logging.getLogger("phonemizer").setLevel(logging.ERROR)
 
 
 @contextlib.contextmanager
-def _quiet():
-    """mlx-audio, misaki and phonemizer print progress and warnings; keep the CLI clean."""
-    previous = logging.root.manager.disable
-    logging.disable(logging.WARNING)
-    with warnings.catch_warnings(), contextlib.redirect_stdout(io.StringIO()):
+def _quiet_imports():
+    """Hide import-time warnings (torch deprecations). Only warnings: never redirects stdout."""
+    with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        try:
-            yield
-        finally:
-            logging.disable(previous)
+        yield

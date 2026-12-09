@@ -28,7 +28,8 @@ class Config:
     # Timing. answer_seconds is a hard cap on each recording.
     prep_seconds: int = 60
     answer_seconds: int = 180
-    speak_questions: bool = False  # read questions aloud
+    speak_questions: bool = False  # read questions aloud (same as --speak)
+    speak_feedback: bool = True  # when speaking, also read a short feedback debrief
 
     # Text to speech. "kokoro" (local neural voice) or "say" (macOS built-in).
     tts_engine: str = "kokoro"

@@ -43,6 +43,16 @@ def _show_question(q: Question, speaker: Speaker | None) -> None:
         speaker.speak(q.question)
 
 
+def spoken_debrief(f: Feedback) -> str:
+    """A short version of the feedback for listening: verdict, the top fix, what to practice."""
+    parts = [f.summary.strip()]
+    if f.issues:
+        top = f.issues[0]
+        parts.append(f"The main thing to fix: {top.problem.strip()} Try this: {top.fix.strip()}")
+    parts.append(f"For next time: {f.practice_next.strip()}")
+    return "\n".join(parts)
+
+
 def _show_feedback(t: Transcript, f: Feedback, prev: Feedback | None) -> None:
     s = f.scores
     table = Table(show_header=True, header_style="bold", box=None, padding=(0, 2))
@@ -116,13 +126,23 @@ def _capture(cfg: Config, log: store.QuestionLog, attempt: int, vocab: list[str]
     return t
 
 
+def _menu(options: list[tuple[str, str]], default: str, speaker: Speaker | None) -> str:
+    """The after-feedback menu. Choosing anything stops speech that's still playing."""
+    try:
+        return choose("What next?", options, default)
+    finally:
+        if speaker:
+            speaker.stop()
+
+
 @app.command()
 def practice(
     category: Optional[str] = typer.Option(None, "--category", "-c",
                                            help=f"One of: {', '.join(CATEGORIES)}. Default: mixed."),
     timed: bool = typer.Option(False, "--timed", "-t",
                                help="Video-screen mode: prep countdown, then a hard answer cap."),
-    speak: Optional[bool] = typer.Option(None, "--speak/--no-speak", help="Read questions aloud."),
+    speak: Optional[bool] = typer.Option(None, "--speak/--no-speak",
+                                         help="Read questions and a short feedback debrief aloud."),
     question: Optional[str] = typer.Option(None, "--question", "-q", help="Practice this exact question."),
     context: list[Path] = typer.Option([], "--context", help="Extra context file (job post, notes). Repeatable."),
     beginner_mode: bool = typer.Option(False, "--beginner", "-b",
@@ -168,6 +188,8 @@ def practice(
                 with console.status("Coaching (the model thinks first; this can take a minute)…"):
                     f = coach.feedback(q, t, attempts, card, beginner.VIEWS[view])
                 _show_feedback(t, f, attempts[-1][1] if attempts else None)
+                if speaker and cfg.speak_feedback:
+                    speaker.speak_async(spoken_debrief(f))  # menus stay usable; any choice stops it
                 path = log.save(len(attempts) + 1, t, f)
                 attempts.append((t, f))
                 ctx.transcript, ctx.feedback, ctx.card = t, f, card
@@ -183,6 +205,8 @@ def practice(
                     default = {"full": "c", "cues": "h", "none": "h"}[view]  # nudge towards recall
                 else:
                     options, default = [("r", "Retry")], "r"
+                if speaker:
+                    options.append(("t", "Hear the tightened answer"))
                 options += [
                     ("p", "Play my recording"),
                     ("g", "Seek guidance"),
@@ -191,9 +215,12 @@ def practice(
                     ("q", "Quit"),
                 ]
                 console.print()
-                nxt = choose("What next?", options, default)
-                while nxt in ("p", "k", "g"):
-                    if nxt == "p":
+                nxt = _menu(options, default, speaker)
+                while nxt in ("p", "k", "g", "t"):
+                    if nxt == "t":
+                        assert speaker is not None
+                        speaker.speak_async(f.tightened_answer)
+                    elif nxt == "p":
                         audio.play(log.wav_path(len(attempts)))
                     elif nxt == "g":
                         seek_guidance(coach, ctx)
@@ -203,7 +230,7 @@ def practice(
                         card = beginner.parse_card(edited or "") or card
                         log.save_card(card, "(edited)")
                         ctx.card = card
-                    nxt = choose("What next?", options, default)
+                    nxt = _menu(options, default, speaker)
                 if nxt in ("r", "c", "h"):
                     if card:
                         view = {"r": "full", "c": "cues", "h": "none"}[nxt]
@@ -216,6 +243,8 @@ def practice(
                     raise KeyboardInterrupt
                 break
     except KeyboardInterrupt:
+        if speaker:
+            speaker.stop()
         console.print("\n[dim]Done. Sessions are in[/] " + str(root))
 
 

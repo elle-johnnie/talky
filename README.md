@@ -49,7 +49,7 @@ Menus work with the arrow keys and Enter, or press an option's letter and then E
 | `-t`, `--timed` | Video-screen mode: 60 s prep countdown, then a 3 min hard cap. |
 | `--context FILE` | Tailor questions to a job post or prep notes. Repeatable. |
 | `-q "..."` | Practice one exact question. |
-| `--speak` | Read questions aloud with a local neural voice (see below). |
+| `--speak` | Read questions and a short feedback debrief aloud with a local neural voice (see below). |
 
 ```bash
 uv run talky practice -c behavioral --timed --context job-posting.md
@@ -117,9 +117,16 @@ Answers come from your local model, which can be confidently wrong about technic
 flag uncertainty and never to invent facts about your experience, but check anything you'd state as fact
 in an interview against the official docs.
 
-## Spoken questions
+## Spoken questions and feedback
 
-`--speak` reads each question aloud with [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M), a small
+`--speak` reads each question aloud before you record. After feedback it also reads a short debrief: the
+overall verdict, the most important fix, and what to practice next. The full feedback stays on screen. The
+debrief plays in the background, so you can choose from the menu at any time, and any choice stops it. The
+menu also offers **Hear the tightened answer**, which reads the coach's rewrite so you can hear how it sounds
+at a natural pace. Speech always stops before recording starts. To keep spoken questions but skip the
+debrief, set `speak_feedback = false`.
+
+The voice is [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M), a small
 local text-to-speech model (about 330 MB, downloaded on first use). It loads in the background while
 the coach writes the question and takes well under a second per question after that. If it can't load,
 talky falls back to macOS `say`.
