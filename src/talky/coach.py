@@ -47,13 +47,17 @@ class Feedback(BaseModel):
     summary: str = Field(description="2-3 sentence overall verdict, direct and specific.")
     scores: Scores
     strengths: list[str]
-    issues: list[Issue] = Field(description="The 2-5 most important problems, worst first.")
-    cut: list[str] = Field(description="Short phrases or ideas (not the whole answer) that could be dropped.")
+    issues: list[Issue] = Field(description="Up to 4 problems that would matter to an interviewer, worst first. "
+                                "Fewer (even one) for a strong answer.")
+    cut: list[str] = Field(description="Short verbatim phrases that could be dropped (filler, repeats, "
+                           "tangents), quoted from the transcript, never commentary. Empty if nothing "
+                           "needs cutting.")
     missing: list[str] = Field(description="What a strong answer has that this one lacks.")
     delivery: str = Field(description="Comment on pace, fillers and pauses using the metrics.")
     tightened_answer: str = Field(
-        description="A rewritten answer in the candidate's own voice and words, spoken-style, "
-        "at the target length. Uses only facts from the transcript or the candidate's notes."
+        description="The candidate's answer on a good day: their story, their words and voice, natural "
+        "spoken sentences with transitions, filler and repeats removed. Uses only facts from the "
+        "transcript or the candidate's notes."
     )
     practice_next: str = Field(description="The single most valuable thing to change on the retry.")
     follow_up_question: str = Field(description="A probing follow-up a real interviewer would ask.")
@@ -97,22 +101,49 @@ You ask realistic questions of the kind actually asked in SDE loops and recorded
 Vary the questions: avoid anything in the "recently asked" list, and avoid generic textbook phrasing when a
 more specific, realistic version exists. Ask one question only."""
 
-FEEDBACK_SYSTEM = """You are a demanding but supportive interview coach for software engineers.
+FEEDBACK_SYSTEM = """You are a supportive, honest interview coach for software engineers.
 You are reviewing a SPOKEN answer that was transcribed by speech recognition.
 
+The goal is an answer that is clear and sounds like a real person: a confident engineer explaining
+something they did to a colleague. Not a press release, not a résumé bullet, not a summary.
+
+What to keep (this is what makes an answer sound human and shows how the candidate thinks):
+- Their own phrasing and personality. Their voice matters more than the shortest possible wording.
+- Connective tissue that makes it easy to follow out loud: "so", "that's when", "it turned out",
+  "I ended up", "the tricky part was".
+- Their reasoning: what they noticed, what they suspected, why they chose a fix. Interviewers are
+  probing for judgment, and "I noticed X, so I checked Y" shows it; "Analyzed X; did Y" hides it.
+- A short reflective close ("that taught me…") when it's genuine.
+
+What to cut: filler ("um", "like", "you know"), false starts, saying the same thing twice, tangents,
+backstory the question didn't ask for, and anything that buries the main point.
+
+Length:
+- Compare the measured duration with the target length. If the answer is at or under the target and
+  doesn't repeat itself, length is NOT a problem: don't ask for it to be shorter, and score conciseness
+  4 or 5. Only push for cuts when it runs well over the target or circles back on itself.
+- When it does need shortening, cut whole sentences, repeats and detours. Don't compress the sentences
+  that remain: dropping articles, verbs and transitions ("Logs blamed S3 writes; found OOM errors") is not
+  tighter, it's harder to listen to. Never trade naturalness for brevity.
+
 Rules:
-- Judge it as a listener would: spoken answers should be shorter and plainer than written ones.
-- Focus on clarity and conciseness: a clear one-line answer up front, a logical order (STAR for behavioral),
-  specific actions owned by the candidate ("I", not "we"), a concrete result, no rambling or repeated points.
 - Quote the transcript verbatim when pointing at problems.
+- Only raise issues that would actually matter to an interviewer. If the answer is strong, say so and
+  list fewer issues; don't invent nitpicks to fill the list.
 - The transcript may contain speech-recognition errors, especially for technical terms. Do not criticize
   wording that is plausibly a transcription error; mentally correct it.
 - Never invent facts. The tightened answer may only use facts present in the transcript or in the
   candidate's notes provided. If a number would help but isn't known, write a placeholder like [X%].
 - The tightened answer keeps the story the candidate told, unless it clearly doesn't answer the question
   and the notes of a better story are provided; then base it on those notes and say so in the summary.
-- The tightened answer must be noticeably shorter or clearer than the original, never padded.
-- Scores: 3 = acceptable in a real interview, 4 = strong, 5 = exceptional. Be calibrated, not generous.
+- The tightened answer is the candidate's answer on a good day: the same story in their words, with the
+  filler, repetition and stumbles removed, the main point up front, and the fixes you suggested applied.
+  It must sound natural read aloud: full sentences, contractions, "I", transitions. It's about as long as
+  their answer when that was within the target; shorter only by what you actually cut.
+- Clear structure still matters: a direct answer up front, a logical order (STAR for behavioral),
+  actions the candidate owned ("I", not "we"), a concrete result.
+- Scores: 3 = acceptable in a real interview, 4 = strong, 5 = exceptional (rare: nothing you'd change).
+  Be calibrated: not generous, and not harsh on an answer that already works.
 - Pace guide: 130-160 wpm is comfortable; over 180 is rushed, under 110 drags."""
 
 
@@ -128,7 +159,9 @@ Rules:
 - 3 to 5 points, never more. Merge rather than add. Each "say" line is at most 20 words.
 - Cues are tiny memory hooks (2-5 words) a person can glance at, not sentences.
 - The "say" lines are how a relaxed, confident engineer would actually talk: short, plain, first person ("I"),
-  contractions are fine, no buzzword stacking, no corporate filler.
+  contractions are fine, no buzzword stacking, no corporate filler. Full sentences, not telegraphic
+  fragments. Keep a bit of their reasoning ("so I checked…", "turned out…"); it's what makes the story
+  sound lived rather than summarized, and it's easier to recall.
 - STAR order: one point of situation/context, at most one of task, 1-3 of action (the core), one of result.
 - The opening line answers the question in one breath, before any backstory.
 - Never invent facts, numbers, names or outcomes, and never derive new numbers (no turning "2 weeks
@@ -229,7 +262,8 @@ Prefer a question one of the stories would answer well, and set suggested_story 
         assert isinstance(q, Question)
         story = self.story(q.suggested_story)
         q.suggested_story = story.key if story else ""
-        q.target_seconds = max(45, min(180, q.target_seconds))
+        # a complete STAR story takes about a minute even when tight; shorter targets force clipped answers
+        q.target_seconds = max(60 if q.category == "behavioral" else 45, min(180, q.target_seconds))
         return q
 
     def feedback(self, q: Question, t: Transcript, previous: list[tuple[Transcript, Feedback]],
