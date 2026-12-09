@@ -10,6 +10,7 @@ import typer
 from rich.console import Console
 from rich.markdown import Markdown
 from rich.panel import Panel
+from rich.markup import escape as esc
 from rich.prompt import Prompt
 from rich.table import Table
 
@@ -19,6 +20,7 @@ from .config import Config
 from .material import load_context, load_stories, vocabulary
 from .stt import Transcript, metrics_for, transcribe
 from .tts import Speaker
+from .ui import choose
 
 app = typer.Typer(add_completion=False, no_args_is_help=False, help=__doc__)
 console = Console()
@@ -34,7 +36,7 @@ def _setup(context: list[Path]) -> tuple[Config, Coach, list[str]]:
 
 def _show_question(q: Question, speaker: Speaker | None) -> None:
     console.print()
-    console.print(Panel(f"[bold]{q.question}[/bold]", title=f"[cyan]{q.category}[/cyan]",
+    console.print(Panel(f"[bold]{esc(q.question)}[/bold]", title=f"[cyan]{q.category}[/cyan]",
                         subtitle=f"aim for ~{q.target_seconds}s", expand=False))
     if speaker:
         speaker.speak(q.question)
@@ -54,27 +56,27 @@ def _show_feedback(t: Transcript, f: Feedback, prev: Feedback | None) -> None:
     table.add_row(*[cell(n) for n in ("clarity", "conciseness", "structure", "relevance", "impact")])
 
     console.print(Panel(table, title="Scores (3 = acceptable, 4 = strong)", expand=False))
-    console.print(f"\n{f.summary}\n")
+    console.print(f"\n{esc(f.summary)}\n")
     if f.strengths:
         console.print("[green bold]Strengths[/]")
         for x in f.strengths:
-            console.print(f"  + {x}")
+            console.print(f"  + {esc(x)}")
     if f.issues:
         console.print("\n[yellow bold]Fix these[/]")
         for i in f.issues:
-            console.print(f'  • [italic]"{i.quote}"[/]\n    {i.problem}\n    [bold]→[/] {i.fix}')
+            console.print(f'  • [italic]"{esc(i.quote)}"[/]\n    {esc(i.problem)}\n    [bold]→[/] {esc(i.fix)}')
     if f.cut:
         console.print("\n[red bold]Cut[/]")
         for x in f.cut:
-            console.print(f"  - {x}")
+            console.print(f"  - {esc(x)}")
     if f.missing:
         console.print("\n[magenta bold]Missing[/]")
         for x in f.missing:
-            console.print(f"  ? {x}")
-    console.print(f"\n[bold]Delivery:[/] {f.delivery}")
-    console.print(Panel(f.tightened_answer, title="Tightened answer (your words, trimmed)",
+            console.print(f"  ? {esc(x)}")
+    console.print(f"\n[bold]Delivery:[/] {esc(f.delivery)}")
+    console.print(Panel(esc(f.tightened_answer), title="Tightened answer (your words, trimmed)",
                         border_style="green"))
-    console.print(f"[bold]Practice next:[/] {f.practice_next}")
+    console.print(f"[bold]Practice next:[/] {esc(f.practice_next)}")
 
 
 def _capture(cfg: Config, log: store.QuestionLog, attempt: int, vocab: list[str],
@@ -94,11 +96,14 @@ def _capture(cfg: Config, log: store.QuestionLog, attempt: int, vocab: list[str]
     audio.save_wav(rec, wav)
     with console.status(f"Transcribing {len(rec) / audio.SAMPLE_RATE:.0f}s of audio…"):
         t = transcribe(rec, cfg.whisper_model, vocab)
-    console.print(Panel(t.text or "(empty)", title="What I heard", border_style="blue"))
+    console.print(Panel(esc(t.text) or "(empty)", title="What I heard", border_style="blue"))
     console.print(f"  [dim]{t.metrics_line()}[/]")
 
-    choice = Prompt.ask("  [Enter] get feedback · [e] fix transcript · [r] re-record",
-                        choices=["", "e", "r"], default="", show_choices=False, show_default=False)
+    choice = choose("Transcript look right?", [
+        ("g", "Get feedback"),
+        ("e", "Fix the transcript first"),
+        ("r", "Re-record"),
+    ])
     if choice == "r":
         return _capture(cfg, log, attempt, vocab, timed=False, card=card, view=view)
     if choice == "e":
@@ -166,15 +171,23 @@ def practice(
                 console.print(f"  [dim]saved {path}[/]")
 
                 if card:
-                    menu = ("\n  Retry with: [r] full card · [c] cues only · [h] no notes"
-                            "\n  Or: [k] edit card · [p] play my recording · [f] follow-up · [n] next · [q] quit")
-                    choices = ["r", "c", "h", "k", "p", "f", "n", "q"]
+                    options = [
+                        ("r", "Retry with the full card"),
+                        ("c", "Retry with cues only"),
+                        ("h", "Retry with no notes"),
+                        ("k", "Edit the card"),
+                    ]
                     default = {"full": "c", "cues": "h", "none": "h"}[view]  # nudge towards recall
                 else:
-                    menu = ("\n  [r] retry · [p] play my recording · [f] answer the follow-up · "
-                            "[n] next question · [q] quit")
-                    choices, default = ["r", "p", "f", "n", "q"], "r"
-                nxt = Prompt.ask(menu, choices=choices, default=default)
+                    options, default = [("r", "Retry")], "r"
+                options += [
+                    ("p", "Play my recording"),
+                    ("f", "Answer the follow-up question"),
+                    ("n", "Next question"),
+                    ("q", "Quit"),
+                ]
+                console.print()
+                nxt = choose("What next?", options, default)
                 while nxt in ("p", "k"):
                     if nxt == "p":
                         audio.play(log.wav_path(len(attempts)))
@@ -183,7 +196,7 @@ def practice(
                         edited = click.edit(card.render())
                         card = beginner.parse_card(edited or "") or card
                         log.save_card(card, "(edited)")
-                    nxt = Prompt.ask(menu, choices=choices, default=default)
+                    nxt = choose("What next?", options, default)
                 if nxt in ("r", "c", "h"):
                     if card:
                         view = {"r": "full", "c": "cues", "h": "none"}[nxt]

@@ -14,11 +14,12 @@ import click
 import typer
 from rich.console import Console
 from rich.panel import Panel
-from rich.prompt import Prompt
+from rich.markup import escape as esc
 
 from .coach import Coach, CueCard, Question, TalkingPoint
 from .material import Story
 from .store import QuestionLog
+from .ui import choose, pick
 
 console = Console()
 
@@ -47,39 +48,43 @@ def _find_story(coach: Coach, text: str) -> Story | None:
 def _pick_story(coach: Coach, q: Question) -> tuple[str, str]:
     """Returns (label, notes) for the chosen story. notes is empty for a story with no file."""
     _step(1, "Pick your story")
-    if coach.stories:
-        for i, s in enumerate(coach.stories, 1):
-            star = " [yellow]★ suggested[/]" if s.key == q.suggested_story else ""
-            console.print(f"  {i:>2}. {s.title}{star}")
-        hint = "Number, or describe a different story in a few words"
-    else:
-        hint = "Describe the story you'd tell, in a few words"
+    other = "__other__"
+    options = [(s.key, s.title + ("  ★ suggested" if s.key == q.suggested_story else ""))
+               for s in coach.stories] + [(other, "Something else (describe it)")]
     while True:
-        text = Prompt.ask(f"  {hint}").strip()
-        if not text:
-            continue
-        story = _find_story(coach, text)
+        choice = pick("Which story will you tell?", options, default=q.suggested_story or None) \
+            if coach.stories else other
+        if choice == other:
+            text = ""
+            while not text:
+                text = console.input("  Describe the story in a few words: ").strip()
+            story = _find_story(coach, text)
+        else:
+            story = coach.story(choice)
+            text = story.title if story else choice
         label = f"{story.title}: {story.hook}" if story and story.hook else (story.title if story else text)
         notes = story.text if story else ""
         with console.status("Checking how well it fits the question…"):
             fit = coach.assess_story(q, label, notes)
         color = {"strong": "green", "okay": "yellow", "weak": "red"}[fit.fits]
-        body = f"{fit.verdict}\n\n[bold]Lead with:[/] {fit.angle}"
+        body = f"{esc(fit.verdict)}\n\n[bold]Lead with:[/] {esc(fit.angle)}"
         better = coach.story(fit.better_story) if fit.better_story else None
         if better and story is not better:
-            body += f"\n\n[bold]Possibly better:[/] {better.title}"
+            body += f"\n\n[bold]Possibly better:[/] {esc(better.title)}"
         console.print(Panel(body, title=f"[{color}]Fit: {fit.fits}[/]", border_style=color, expand=False))
 
         if better and story is not better:
-            choice = Prompt.ask("  [Enter] keep my story · [b] switch to the better one · [o] pick another",
-                                choices=["", "b", "o"], default="", show_choices=False, show_default=False)
+            choice = choose("Go with this story?", [
+                ("k", "Keep my story"),
+                ("b", f"Switch to {better.title}"),
+                ("o", "Pick another story"),
+            ])
             if choice == "b":
                 return f"{better.title}: {better.hook}" if better.hook else better.title, better.text
         elif fit.fits == "weak":
-            choice = Prompt.ask("  [Enter] use it anyway · [o] pick another",
-                                choices=["", "o"], default="", show_choices=False, show_default=False)
+            choice = choose("Go with this story?", [("k", "Use it anyway"), ("o", "Pick another story")])
         else:
-            choice = ""
+            choice = "k"
         if choice != "o":
             return label, notes
 
@@ -93,7 +98,7 @@ def _draft_points(notes: str) -> list[str]:
     while True:
         line = console.input("  • ").strip()
         if line == "?" and notes:
-            console.print(Panel(notes, title="Your notes", border_style="dim"))
+            console.print(Panel(esc(notes), title="Your notes", border_style="dim"))
             continue
         if not line:
             if points:
@@ -107,11 +112,12 @@ def show_card(card: CueCard, view: str = "full") -> None:
         console.print(Panel("[dim]No notes this time. You've got this.[/]", title="Cue card", expand=False))
         return
     if view == "cues":
-        body = "\n".join(f"  {i}. [bold]{p.cue}[/]" for i, p in enumerate(card.points, 1))
+        body = "\n".join(f"  {i}. [bold]{esc(p.cue)}[/]" for i, p in enumerate(card.points, 1))
     else:
-        body = (f"[bold]Open:[/] {card.opening_line}\n\n"
-                + "\n".join(f"  {i}. [bold]{p.cue}[/]  [dim]{p.say}[/]" for i, p in enumerate(card.points, 1))
-                + f"\n\n[bold]Close:[/] {card.closing_line}")
+        body = (f"[bold]Open:[/] {esc(card.opening_line)}\n\n"
+                + "\n".join(f"  {i}. [bold]{esc(p.cue)}[/]  [dim]{esc(p.say)}[/]"
+                            for i, p in enumerate(card.points, 1))
+                + f"\n\n[bold]Close:[/] {esc(card.closing_line)}")
     console.print(Panel(body, title="Cue card", border_style="green", expand=False))
 
 
@@ -149,15 +155,19 @@ def _refine(coach: Coach, q: Question, label: str, notes: str, draft: list[str])
         if card.changes:
             console.print("  [dim]What I changed:[/]")
             for c in card.changes:
-                console.print(f"  [dim]- {c}[/]")
+                console.print(f"  [dim]- {esc(c)}[/]")
         if card.gaps:
             console.print("  [yellow bold]Questions for you:[/]")
             for g in card.gaps:
-                console.print(f"  [yellow]? {g}[/]")
-        choice = Prompt.ask(
-            "\n  [Enter] ready to record · [a] answer / ask for changes · [e] edit it myself · [s] redo my bullets",
-            choices=["", "a", "e", "s"], default="", show_choices=False, show_default=False)
-        if choice == "":
+                console.print(f"  [yellow]? {esc(g)}[/]")
+        console.print()
+        choice = choose("Cue card ready. What next?", [
+            ("r", "Ready to record"),
+            ("a", "Answer the questions / ask for changes" if card.gaps else "Ask for changes"),
+            ("e", "Edit it myself"),
+            ("s", "Redo my bullets"),
+        ])
+        if choice == "r":
             return card
         if choice == "s":
             return None

@@ -40,6 +40,8 @@ Microphone if you missed the prompt).
 uv run talky practice
 ```
 
+Menus work with the arrow keys and Enter, or press an option's letter and then Enter.
+
 | Option | What it does |
 | --- | --- |
 | `-c behavioral` | Category: `behavioral`, `technical`, `system-design`, `motivation`, `resume`. Mixed by default. |
